@@ -1,4 +1,4 @@
-# tesla-infoz-30012-toolkit
+# tesla-infoz-30012-revive
 
 Tesla **INFOZ 2026.26.300.12**（AMD Ryzen / x86_64 车机）root 后的**调试与一键恢复工具包**：
 通过 Tailscale SSH，一条命令把车机重启后丢失的功能重新装回去——
@@ -49,8 +49,8 @@ Tesla 车机 root（bind-mount 补丁）在**每次重启后都会失效**：`/t
 ## 快速开始
 
 ```bash
-git clone https://github.com/<you>/tesla-infoz-30012-toolkit.git
-cd tesla-infoz-30012-toolkit
+git clone https://github.com/<you>/tesla-infoz-30012-revive.git
+cd tesla-infoz-30012-revive
 
 # 1) 获取 300.12 补丁表（不随仓库分发，从上游下载并校验 sha256）
 bash scripts/fetch-patches.sh
