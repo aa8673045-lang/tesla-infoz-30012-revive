@@ -1,0 +1,4 @@
+scripts/patches_300_12.json
+__pycache__/
+.DS_Store
+*.bak*
