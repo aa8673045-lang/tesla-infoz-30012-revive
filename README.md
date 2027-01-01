@@ -141,7 +141,7 @@ CAR_IP=tesla-car bash scripts/restore-car.sh --check   # 应看到 allplay_sv=ru
 ```
 
 日志：车机 `/home/tesla/allplay-guard.log`；服务状态：`/run/appstore/services/revive.allplay-guard/service.pid`。
-验证过：`sv stop` 后约 12 秒守护自动拉起；`appstore-ctl.sh adopt-runtime` 模拟唤醒重链后 AllPlay pid 不变。
+验证过（2027-01-01 实车）：`sv stop` 后约 12 秒守护自动拉起；`appstore-ctl.sh adopt-runtime` 模拟唤醒重链后 AllPlay pid 不变；**真实休眠/唤醒**（`runsvchdir sentry` → `runsvchdir default`）期间 rootd 存活，唤醒后自动重注入 QtCar、恢复蓝牙广播与热点、iAP2 自动回连 CarPlay 正常。
 
 ## 已知坑
 
