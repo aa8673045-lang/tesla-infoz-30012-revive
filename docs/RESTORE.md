@@ -126,6 +126,13 @@ ssh root@<车机IP> 'lv VAPI_autopilot; grep -c libQtCarGUI /proc/mounts; ps aux
 
 ---
 
+## 4.6 AllPlay 休眠/重启自愈（revive.allplay-guard）
+
+- 根因：休眠/唤醒时 Tesla `power-manager` 切 runit 运行级别，而 `/run/runit/runsvdir/*` 被 PlaidBox `setup_runit_persistence` 重链到 `/run/appstore/run-modes/<模式>`（只含 `plaidbox`，不含 `allplay`）→ `runsvdir` 停掉 `allplay` → rootd 退出 → QtCar 重启后无 launcher 注入。
+- 修复：`/run/appstore/run-modes/*/` 补 `allplay` 链接；PlaidBox L4 服务 `revive.allplay-guard`（脚本 `/home/tesla/allplay-guard.sh`）每 2 秒补链、解包 `/home/tesla/car-menu/allplay-tesla-deploy.tar.gz`、bind 持久化 `/home/tesla/allplay-state/phone-state`、系统就绪后 `restart_media.sh`。
+- 安装：`CAR_IP=tesla-car bash scripts/install-allplay-guard.sh`；日志 `/home/tesla/allplay-guard.log`。
+- 验证：`restore-car.sh --check` 看 `allplay_sv=run guard=running phone_persist=1 modes_allplay=9/9`。
+
 ## 5. AllPlay 无线 CarPlay 配对（重启后要重做）
 
 前提：**车在 P 挡、车速 0**。AllPlay 必须在 P 挡才会从原车 `btd` 接管前部蓝牙控制器（BlueZ-QCA）；未接管时日志是 `no matching BlueZ BR/EDR adapter` / `handover deferred reason=park-not-confirmed`，车机设置页会显示蓝牙不可用、iPhone 也搜不到。

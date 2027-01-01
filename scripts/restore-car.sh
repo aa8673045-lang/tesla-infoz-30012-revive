@@ -77,6 +77,7 @@ if [ "$CHECK" = 1 ]; then
   carcmd 'echo "allplay=$(ps aux 2>/dev/null | grep -c "[a]llplay-rootd")  tailscaled=$(ps aux 2>/dev/null | grep -c "[t]ailscaled")  appstore=$(ps aux 2>/dev/null | grep -c "[a]ppstore-daemon")"'
   carcmd 'echo "patched_mounts=$(grep -cE "libQtCarGUI|libQtCarVAPI|libQtCarUtils|QtCarServer" /proc/self/mountinfo)  autoshift=$(/usr/local/bin/lv GUI_autoshiftDR 2>/dev/null)  cam=$(/usr/local/bin/lv GUI_mobileCameraAccessEnabled 2>/dev/null)"'
   carcmd 'echo "allplay_tmp=$(ls -d /tmp/allplay-tesla 2>/dev/null || echo missing)  deploy_tar=$(ls /home/tesla/car-menu/allplay-tesla-deploy.tar.gz 2>/dev/null || echo missing)"'
+  carcmd 'echo "allplay_sv=$(sv status /run/allplay-tesla/sv/allplay 2>&1 | head -1 | cut -d: -f1)  guard=$(p=$(cat /run/appstore/services/revive.allplay-guard/service.pid 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo running || echo down)  phone_persist=$(grep -c " /tmp/allplay-tesla/phone-state " /proc/self/mountinfo)  modes_allplay=$(for d in /run/appstore/run-modes/*/; do [ -L "$d/allplay" ] && echo -n Y; done | wc -c | tr -d " ")/9"'
   /Applications/Tailscale.app/Contents/MacOS/tailscale status 2>/dev/null | grep -i tesla-car || true
   exit 0
 fi
@@ -106,13 +107,17 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # 配套数据值 / 远程录像标志文件（同 mark-apps.sh 的 autoshift / livecam-car）
 carcmd 'export PATH=/usr/local/bin:/usr/bin:/bin:/sbin:/usr/sbin:$PATH; sdv GUI_autoshiftDR true; sdv VAPI_smartShiftStatus Enabled; mkdir -p /tmp/dashcam; printf "\n" > /tmp/dashcam/remote_dashcam_enabled; printf "\n" > /tmp/dashcam/remote_photobooth_enabled; chmod 770 /tmp/dashcam/remote_dashcam_enabled /tmp/dashcam/remote_photobooth_enabled; chown tesla:tesla /tmp/dashcam/remote_dashcam_enabled /tmp/dashcam/remote_photobooth_enabled 2>/dev/null; for k in FEATURE_CamViewerServiceEnabled GUI_CamViewerServiceEnabled GUI_mobileCameraAccessEnabled GUI_mobileAccessEnabled FEATURE_webcamEnabled; do sdv "$k" true; done'
 
-# ---------- 5. AllPlay 无线 CarPlay ----------
+# ---------- 5. AllPlay 无线 CarPlay（守护 revive.allplay-guard 会自动补链/解包/拉起）----------
 say "== [4/4] AllPlay =="
-carcmd 'if [ ! -f /tmp/allplay-tesla/restart_media.sh ]; then cd /tmp && tar xzf /home/tesla/car-menu/allplay-tesla-deploy.tar.gz; fi; sh /tmp/allplay-tesla/restart_media.sh 2>&1 | tail -3'
+# 先确保 PlaidBox 的 L4 守护服务在跑（它会自动：解包 → 补 allplay 链接 → 就绪后 restart_media.sh）
+carcmd 'p=$(cat /run/appstore/services/revive.allplay-guard/service.pid 2>/dev/null); if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then bash /opt/games/usr/appstore/bin/appstore-ctl.sh sync 2>&1 | tail -2; sleep 3; fi'
+# 守护 10s 内会拉起；若还没起（如守护未装），退回手动 restart_media.sh
+carcmd 'sleep 12; if ! sv status /run/allplay-tesla/sv/allplay 2>/dev/null | grep -q "^run:"; then if [ ! -f /tmp/allplay-tesla/restart_media.sh ]; then cd /tmp && tar xzf /home/tesla/car-menu/allplay-tesla-deploy.tar.gz; fi; sh /tmp/allplay-tesla/restart_media.sh 2>&1 | tail -3; fi'
 
 # ---------- 6. 收尾核对 ----------
 sleep 6
 say "== 恢复后核对 =="
 carcmd 'echo "VAPI_autopilot=$(/usr/local/bin/lv VAPI_autopilot 2>/dev/null)"'
 carcmd 'echo "patched_mounts=$(grep -cE "libQtCarGUI|libQtCarVAPI|libQtCarUtils|QtCarServer" /proc/self/mountinfo)  allplay=$(ps aux 2>/dev/null | grep -c "[a]llplay-rootd")  tailscaled=$(ps aux 2>/dev/null | grep -c "[t]ailscaled")"'
-say "完成。AllPlay 配对状态在 /tmp，车机重启后需要重新配对（车机 P 挡 → AllPlay 设置里打开蓝牙+热点 → 配对新手机）。"
+carcmd 'echo "allplay_sv=$(sv status /run/allplay-tesla/sv/allplay 2>&1 | head -1)  guard=$(p=$(cat /run/appstore/services/revive.allplay-guard/service.pid 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo running || echo down)"'
+say "完成。AllPlay 配对状态已由守护持久化到 /home/tesla/allplay-state/phone-state，重启后无需重新配对（若状态异常再到车机 AllPlay 设置里重新配对）。"

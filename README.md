@@ -12,6 +12,7 @@ Tesla **INFOZ 2026.26.300.12**（AMD Ryzen / x86_64 车机）root 后的**调试
   - `smart-summon-utils`：**召唤 1000m** + 配置变化不重启
   - `vent-intro`：副驾出风关闭 / 欢迎动画
 - **AllPlay 无线 CarPlay**（重新解压部署 + 启动）
+- **AllPlay 休眠/重启自愈守护**（PlaidBox L4 服务 `revive.allplay-guard`：车机休眠/唤醒不再掉 CarPlay，整机重启自动解包+拉起，配对状态持久化）
 - 可选：U 盘离线安装盘里自动接入 Tailscale 的钩子（见 `docs/udisk-autoinstall-hook.md`）
 
 > ⚠️ 仅供自有车辆或已获授权的车辆做技术研究/调试。修改车机可能影响质保、违反服务条款或当地法规，
@@ -81,6 +82,9 @@ python3 scripts/apply-30012-patches.py --apply   # 校验通过后写入 + 挂�
 | `scripts/restore-car.sh` | 车机重启后一键恢复（`--check` 只读）。依次：2200 代理 → EAP → otahide → 75 条 300.12 补丁 → 数据值/标志 → AllPlay → 核对 |
 | `scripts/apply-30012-patches.py` | 300.12 补丁校验/写入工具。`--check` 只读；`--apply` 先全量校验，任一不符整批取消；逐条写入并回读，失败逆序回滚；全通过才 bind 挂载 4 个文件并重启 `qtcar`/`qtcar-vehicle`/`qtcar-carserver` |
 | `scripts/fetch-patches.sh` | 从 `cos003/tesla-infoz-300.12-mod` 下载 `patches_300_12.json` 到 `scripts/`，带 sha256 校验 |
+| `scripts/allplay-guard.sh` | AllPlay 守护脚本（部署到车机 `/home/tesla/allplay-guard.sh`）：补 runit 模式链接、解包部署、持久化配对状态、就绪后拉起 |
+| `scripts/build-allplay-guard.sh` | 构建 PlaidBox L4 服务包 `dist/revive.allplay-guard-<ver>.tpkg.tar.gz`（`type: service`） |
+| `scripts/install-allplay-guard.sh` | Mac 端一键安装守护到车机（Tailscale SSH） |
 | `docs/RESTORE.md` | 详细恢复手册：连接方式、重启后保留/丢失项、手动分步、AllPlay 配对、已知坑 |
 | `docs/udisk-autoinstall-hook.md` | 在 `tesla-usb-autoinstall` 的 `run.sh` 里加 Tailscale AuthKey 自动接入钩子（含 AllPlay 部署说明） |
 
@@ -113,9 +117,36 @@ chmod 770 /tmp/dashcam/remote_dashcam_enabled /tmp/dashcam/remote_photobooth_ena
 chown tesla:tesla /tmp/dashcam/remote_dashcam_enabled /tmp/dashcam/remote_photobooth_enabled
 ```
 
+## AllPlay 休眠/重启自愈（`revive.allplay-guard`）
+
+**现象**：车机休眠/唤醒后 AllPlay 图标消失，需重新部署。**根因**：Tesla `power-manager` 在休眠/唤醒时切 runit 运行级别（`infotainment → sentry → default`），
+`/run/runit/runsvdir/*` 被 PlaidBox 的 `setup_runit_persistence`（每次唤醒由 `appstore-daemon` 调 boot-hook 触发）重链到 `/run/appstore/run-modes/<模式>`；
+该影子目录只含 `plaidbox` 不含 `allplay`，于是 `runsvdir` 切级别时停掉 `allplay`，rootd 收 SIGTERM 退出，QtCar 重启后无人注入 launcher。
+（AllPlay 自己的影子 `/run/allplay-tesla/run-modes/*` 同时含 `allplay` + `plaidbox`，但会被 PlaidBox 重链覆盖。）
+
+**修复**：
+1. **补链**：给 `/run/appstore/run-modes/*/`（9 个模式，含 `sentry`/`lowpower`/`loadshed`）补 `allplay -> /run/allplay-tesla/sv/allplay`；
+   `/run/allplay-tesla/run-modes/*/` 保留 `plaidbox`。PlaidBox 的 `cp -af` 不会删除目录里的额外条目，重链后链接仍在。
+2. **守护**：PlaidBox L4 后台服务 `revive.allplay-guard`（`tpkg type: service`），PlaidBox 开机 / S3 唤醒 / `ensure_services_fast` 自动拉起。每 2 秒循环：
+   - `/tmp/allplay-tesla` 不在 → 从 `/home/tesla/car-menu/allplay-tesla-deploy.tar.gz` 解包；
+   - 把 `/home/tesla/allplay-state/phone-state` bind 挂到 `/tmp/allplay-tesla/phone-state`（**重启后配对不丢**）；
+   - 给两套 run-modes 影子补 `allplay` / `plaidbox` 链接；
+   - `sv status` 显示 `allplay` 不在运行、且系统就绪（`hci0` + D-Bus `org.bluez` + `fi.w1.wpa_supplicant1`）→ 调 `restart_media.sh`（10 秒节流）。
+
+**安装**（Mac 端，车机已通过 Tailscale SSH 可达）：
+
+```bash
+CAR_IP=tesla-car bash scripts/install-allplay-guard.sh
+CAR_IP=tesla-car bash scripts/restore-car.sh --check   # 应看到 allplay_sv=run guard=running phone_persist=1 modes_allplay=9/9
+```
+
+日志：车机 `/home/tesla/allplay-guard.log`；服务状态：`/run/appstore/services/revive.allplay-guard/service.pid`。
+验证过：`sv stop` 后约 12 秒守护自动拉起；`appstore-ctl.sh adopt-runtime` 模拟唤醒重链后 AllPlay pid 不变。
+
 ## 已知坑
 
 - **重启后先跑恢复脚本，别先插 U 盘**：插盘触发 `autorestore` 会用 `/var/car-menu` 的原厂副本顶掉 EAP/otahide 挂载。
+- **AllPlay 休眠消失**：由 `revive.allplay-guard` 守护解决（见上一节）；若守护被停用，休眠后 AllPlay 会再次消失。
 - **AllPlay 与 `kaiser.wifihotspot` 二选一**：两者都要占用 Wi-Fi AP（`allplayap0` vs `ve-cp0`）；
   `kaiser.wifihotspot` 默认 SSID 恰为 `Tesla-CarPlay-2BDE`，它开着时 AllPlay 会报
   `onboard AP: failed stage=radio-plan`，把 kaiser 禁用即可。
